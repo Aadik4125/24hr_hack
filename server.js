@@ -18,6 +18,7 @@ const HF_SENTIMENT_MODEL = process.env.HF_SENTIMENT_MODEL || 'cardiffnlp/twitter
 const HF_EMOTION_FALLBACK_MODEL = process.env.HF_EMOTION_FALLBACK_MODEL || '';
 const HF_SENTIMENT_FALLBACK_MODEL = process.env.HF_SENTIMENT_FALLBACK_MODEL || 'distilbert/distilbert-base-uncased-finetuned-sst-2-english';
 const PORT = process.env.PORT || 3000;
+const DEMO_TRANSCRIPTION = 'Demo transcription: I am sharing a short sample speech for local testing without an API key.';
 
 if (!HF_API_KEY) {
   console.warn('Warning: HF_API_KEY not set. /analyze will use local heuristic fallback, /transcribe will be unavailable.');
@@ -132,11 +133,12 @@ app.post('/transcribe', upload.single('audio'), async (req, res) => {
   }
   if (!HF_API_KEY) {
     return res.status(200).json({
-      transcription: '',
+      transcription: DEMO_TRANSCRIPTION,
       mode: 'heuristic_no_api_key',
       model: null,
       continueFlow: true,
-      message: 'Transcription unavailable because HF_API_KEY is not configured.'
+      demo: true,
+      message: 'Using demo transcription because HF_API_KEY is not configured.'
     });
   }
 
@@ -198,12 +200,20 @@ app.post('/transcribe', upload.single('audio'), async (req, res) => {
 });
 
 app.post('/analyze', async (req, res) => {
+  if (!HF_API_KEY) {
+    const { text } = req.body || {};
+    const sourceText = text || DEMO_TRANSCRIPTION;
+    const out = analyzeHeuristically(sourceText);
+    out.demo = !text;
+    if (!text) {
+      out.message = 'Using demo analysis text because HF_API_KEY is not configured and no text was provided.';
+    }
+    return res.json(out);
+  }
+
   const { text } = req.body || {};
   if (!text) {
     return res.status(400).json({ error: 'Request body must include `text`' });
-  }
-  if (!HF_API_KEY) {
-    return res.json(analyzeHeuristically(text));
   }
 
   try {

@@ -46,5 +46,5 @@ Notes
 - Choose reliable models you have access to from Hugging Face. Some large/chat models may require extra authentication or spaces.
 - This implementation attempts to parse JSON from model output; model prompts should be tuned to return strict JSON for best results.
 - If `HF_API_KEY` is not set:
-  - `POST /analyze` returns local heuristic (non-AI) scores from text.
-  - `POST /transcribe` returns a clean fallback JSON payload with `transcription: ""`, `continueFlow: true`, and a message.
+  - `POST /transcribe` returns demo transcription text with `continueFlow: true`.
+  - `POST /analyze` returns local heuristic (non-AI) scores, and if no `text` is provided it uses demo text automatically.
