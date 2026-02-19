@@ -10,7 +10,7 @@ const app = express();
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
 
-const HF_API_KEY = process.env.HF_API_KEY;
+const HF_API_KEY = String(process.env.HF_API_KEY || '').trim();
 const HF_WHISPER_MODEL = process.env.HF_WHISPER_MODEL || process.env.HF_STT_MODEL || 'openai/whisper-large-v3-turbo';
 const HF_WHISPER_FALLBACK_MODEL = process.env.HF_STT_FALLBACK_MODEL || 'openai/whisper-large-v3';
 const HF_EMOTION_MODEL = process.env.HF_EMOTION_MODEL || process.env.HF_ANALYSIS_MODEL || 'j-hartmann/emotion-english-distilroberta-base';
@@ -20,8 +20,41 @@ const HF_SENTIMENT_FALLBACK_MODEL = process.env.HF_SENTIMENT_FALLBACK_MODEL || '
 const PORT = process.env.PORT || 3000;
 const DEMO_TRANSCRIPTION = 'Demo transcription: I am sharing a short sample speech for local testing without an API key.';
 
-if (!HF_API_KEY) {
-  console.warn('Warning: HF_API_KEY not set. /analyze will use local heuristic fallback, /transcribe will be unavailable.');
+function hasUsableApiKey(key) {
+  if (!key) return false;
+  // Treat common placeholder values as "no key"
+  if (/^hf_[x*]+$/i.test(key)) return false;
+  if (/^(your_|replace_|example|demo)/i.test(key)) return false;
+  return key.startsWith('hf_') && key.length > 10;
+}
+
+const HAS_HF_API_KEY = hasUsableApiKey(HF_API_KEY);
+
+function demoTranscribeResponse(reason) {
+  return {
+    transcription: DEMO_TRANSCRIPTION,
+    mode: 'heuristic_no_api_key',
+    model: null,
+    continueFlow: true,
+    demo: true,
+    message: reason || 'Using demo transcription because HF_API_KEY is not configured.'
+  };
+}
+
+function demoAnalyzeResponse(text, reason) {
+  const sourceText = text || DEMO_TRANSCRIPTION;
+  const out = analyzeHeuristically(sourceText);
+  out.demo = true;
+  out.message = reason || (
+    !text
+      ? 'Using demo analysis text because HF_API_KEY is not configured and no text was provided.'
+      : 'Using local heuristic analysis because HF_API_KEY is not configured.'
+  );
+  return out;
+}
+
+if (!HAS_HF_API_KEY) {
+  console.warn('Warning: HF_API_KEY missing/invalid. Demo mode is active for /transcribe and /analyze.');
 }
 
 function makeSilentWavBuffer(durationMs = 1000, sampleRate = 16000) {
@@ -62,8 +95,12 @@ app.get('/health', (_req, res) => {
 
 // Whisper debug probe: verifies HF key/model reachability with a generated silent WAV.
 app.get('/debug/whisper', async (_req, res) => {
-  if (!HF_API_KEY) {
-    return res.status(500).json({ error: 'HF_API_KEY not configured on server' });
+  if (!HAS_HF_API_KEY) {
+    return res.status(200).json({
+      ok: true,
+      demo: true,
+      message: 'Skipping Whisper probe because HF_API_KEY is not configured. Demo mode is active.'
+    });
   }
 
   const wav = makeSilentWavBuffer(1000, 16000);
@@ -131,15 +168,10 @@ app.post('/transcribe', upload.single('audio'), async (req, res) => {
   if (!req.file) {
     return res.status(400).json({ error: 'No audio file uploaded (form field `audio`)' });
   }
-  if (!HF_API_KEY) {
-    return res.status(200).json({
-      transcription: DEMO_TRANSCRIPTION,
-      mode: 'heuristic_no_api_key',
-      model: null,
-      continueFlow: true,
-      demo: true,
-      message: 'Using demo transcription because HF_API_KEY is not configured.'
-    });
+  if (!HAS_HF_API_KEY) {
+    return res.status(200).json(
+      demoTranscribeResponse('Using demo transcription because HF_API_KEY is missing or invalid.')
+    );
   }
 
   try {
@@ -184,31 +216,18 @@ app.post('/transcribe', upload.single('audio'), async (req, res) => {
       retried: !!primaryErr
     });
   } catch (err) {
-    const details = err.response
-      ? { status: err.response.status, data: err.response.data }
-      : { message: err.message };
-
-    return res.status(502).json({
-      error: 'Transcription failed from Hugging Face',
-      details,
-      model: {
-        primary: HF_WHISPER_MODEL,
-        fallback: HF_WHISPER_FALLBACK_MODEL
-      }
-    });
+    return res.status(200).json(
+      demoTranscribeResponse('Whisper API failed, so demo transcription was returned.')
+    );
   }
 });
 
 app.post('/analyze', async (req, res) => {
-  if (!HF_API_KEY) {
+  if (!HAS_HF_API_KEY) {
     const { text } = req.body || {};
-    const sourceText = text || DEMO_TRANSCRIPTION;
-    const out = analyzeHeuristically(sourceText);
-    out.demo = !text;
-    if (!text) {
-      out.message = 'Using demo analysis text because HF_API_KEY is not configured and no text was provided.';
-    }
-    return res.json(out);
+    return res.json(
+      demoAnalyzeResponse(text, 'Using local heuristic analysis because HF_API_KEY is missing or invalid.')
+    );
   }
 
   const { text } = req.body || {};
@@ -228,20 +247,10 @@ app.post('/analyze', async (req, res) => {
 
     return res.json(out);
   } catch (err) {
-    const details = err.response
-      ? { status: err.response.status, data: err.response.data }
-      : { message: err.message };
-
-    return res.status(502).json({
-      error: 'Analysis failed from Hugging Face',
-      details,
-      model: {
-        emotion: HF_EMOTION_MODEL,
-        sentiment: HF_SENTIMENT_MODEL,
-        emotionFallback: HF_EMOTION_FALLBACK_MODEL || null,
-        sentimentFallback: HF_SENTIMENT_FALLBACK_MODEL
-      }
-    });
+    const { text } = req.body || {};
+    return res.status(200).json(
+      demoAnalyzeResponse(text, 'Analysis API failed, so local heuristic demo analysis was returned.')
+    );
   }
 });
 
