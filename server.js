@@ -131,7 +131,13 @@ app.post('/transcribe', upload.single('audio'), async (req, res) => {
     return res.status(400).json({ error: 'No audio file uploaded (form field `audio`)' });
   }
   if (!HF_API_KEY) {
-    return res.status(500).json({ error: 'HF_API_KEY not configured on server' });
+    return res.status(200).json({
+      transcription: '',
+      mode: 'heuristic_no_api_key',
+      model: null,
+      continueFlow: true,
+      message: 'Transcription unavailable because HF_API_KEY is not configured.'
+    });
   }
 
   try {

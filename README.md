@@ -47,4 +47,4 @@ Notes
 - This implementation attempts to parse JSON from model output; model prompts should be tuned to return strict JSON for best results.
 - If `HF_API_KEY` is not set:
   - `POST /analyze` returns local heuristic (non-AI) scores from text.
-  - `POST /transcribe` remains unavailable because transcription requires an external model.
+  - `POST /transcribe` returns a clean fallback JSON payload with `transcription: ""`, `continueFlow: true`, and a message.
