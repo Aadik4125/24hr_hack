@@ -1,6 +1,9 @@
 const axios = require('axios');
 
 const HF_ROUTER_BASE = 'https://router.huggingface.co/hf-inference/models';
+const WORD_REGEX = /[a-z']+/g;
+const SENTENCE_REGEX = /[.!?]+/g;
+const FILLER_SET = new Set(['um', 'uh', 'like', 'you', 'know', 'actually', 'basically', 'so']);
 
 function clamp(value, min = 0, max = 100) {
   return Math.max(min, Math.min(max, value));
@@ -21,7 +24,7 @@ function normalizeClassificationOutput(raw) {
 }
 
 function toScoreMap(predictions) {
-  const map = {};
+  const map = Object.create(null);
   for (const p of predictions) {
     if (!p || !p.label) continue;
     map[String(p.label).toLowerCase()] = Number(p.score) || 0;
@@ -30,24 +33,29 @@ function toScoreMap(predictions) {
 }
 
 function extractWords(text) {
-  return (text || '').toLowerCase().match(/[a-z']+/g) || [];
+  return (text || '').toLowerCase().match(WORD_REGEX) || [];
 }
 
 function lexicalFeatures(text) {
   const words = extractWords(text);
-  const sentences = (text || '').split(/[.!?]+/).map(s => s.trim()).filter(Boolean);
-  const sentenceCount = Math.max(sentences.length, 1);
+  const sentenceCount = Math.max(((text || '').match(SENTENCE_REGEX) || []).length, 1);
   const wordCount = words.length;
   const avgSentenceLen = wordCount / sentenceCount;
 
-  const unique = new Set(words).size;
+  const uniqueWords = new Set();
+  let fillerCount = 0;
+  let repetitions = 0;
+
+  for (let i = 0; i < wordCount; i++) {
+    const w = words[i];
+    uniqueWords.add(w);
+    if (FILLER_SET.has(w)) fillerCount++;
+    if (i > 0 && w === words[i - 1]) repetitions++;
+  }
+
+  const unique = uniqueWords.size;
   const lexicalRichness = wordCount ? unique / wordCount : 0;
-
-  const fillerSet = new Set(['um', 'uh', 'like', 'you', 'know', 'actually', 'basically', 'so']);
-  const fillerCount = words.filter(w => fillerSet.has(w)).length;
   const fillerRatio = wordCount ? fillerCount / wordCount : 0;
-
-  const repetitions = words.slice(1).reduce((n, w, i) => n + (w === words[i] ? 1 : 0), 0);
   const repetitionRatio = wordCount ? repetitions / wordCount : 0;
 
   return {
@@ -58,6 +66,19 @@ function lexicalFeatures(text) {
     fillerRatio,
     repetitionRatio
   };
+}
+
+function maxByScore(items) {
+  let best = null;
+  let bestScore = -Infinity;
+  for (const item of items) {
+    const score = Number(item?.score) || 0;
+    if (score > bestScore) {
+      best = item;
+      bestScore = score;
+    }
+  }
+  return best;
 }
 
 function buildParsedFromSignals(text, emotionPred = [], sentimentPred = [], modelInfo) {
@@ -116,8 +137,8 @@ function buildParsedFromSignals(text, emotionPred = [], sentimentPred = [], mode
     (100 - lin) * 0.18
   ));
 
-  const topEmotion = [...emotionPred].sort((a, b) => (b.score || 0) - (a.score || 0))[0];
-  const topSentiment = [...sentimentPred].sort((a, b) => (b.score || 0) - (a.score || 0))[0];
+  const topEmotion = maxByScore(emotionPred);
+  const topSentiment = maxByScore(sentimentPred);
 
   return {
     emo,
